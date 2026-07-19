@@ -1,0 +1,16 @@
+.git
+.gitignore
+.dockerignore
+**/__pycache__
+**/*.pyc
+README.md
+LICENSE
+runs/
+*.db
+*.db-*
+.env
+.env.*
+*.key
+*.pem
+.token
+/app/

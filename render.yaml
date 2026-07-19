@@ -1,0 +1,32 @@
+# render.yaml — render blueprint
+# Goes to https://dashboard.render.com/blueprints → "New Blueprint Instance"
+# → select this repo → apply.
+#
+# After first deploy, set these env vars in the render dashboard:
+#   HARVEST_API_TOKEN        — bearer token clients send in Authorization header
+#   OPENAI_API_KEY           — pass-through to harvest (or any provider you use)
+#   ANTHROPIC_API_KEY        — same
+#   HARVEST_RUN_TIMEOUT_S    — per-request timeout (default 60)
+#   HARVEST_MAX_PROMPT_BYTES — request body cap (default 8192)
+services:
+  - type: web
+    name: harvest-agent
+    runtime: docker
+    plan: starter          # $7/mo, 1GB RAM — free tier OOMs harvest
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /v1/health
+    autoDeploy: true
+    envVars:
+      - key: HARVEST_API_TOKEN
+        sync: false        # set in render dashboard, never commit
+      - key: HARVEST_RUN_TIMEOUT_S
+        value: "60"
+      - key: HARVEST_MAX_PROMPT_BYTES
+        value: "8192"
+    disk:                  # persistent volume for sqlite
+      name: harvest-state
+      mountPath: /var/data
+      sizeGB: 1
+    # pass-through env vars for the model providers you actually use
+    # (render dashboard lets you set these per service)

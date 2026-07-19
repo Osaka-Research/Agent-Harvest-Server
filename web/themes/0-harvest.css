@@ -1,0 +1,18 @@
+/* theme: harvest-default
+   by: harvest cli
+   green/cyan terminal scan; matches the scanner palette
+   preview: #0b0f0d · #3ddc97 · #5eead4 */
+:root {
+      --bg: #0b0f0d;
+      --bg-2: #0f1513;
+      --line: #1d2622;
+      --ink: #d7e3dc;
+      --ink-dim: #7d8a83;
+      --green: #3ddc97;
+      --green-glow: #3ddc9755;
+      --cyan: #5eead4;
+      --yellow: #facc15;
+      --red: #ef6e6e;
+      --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }

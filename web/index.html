@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0f0d" />
+  <link rel="stylesheet" href="./themes/0-harvest.css?v=13" />
+  <title>harvest — earn while your terminal runs</title>
+  <style>
+    :root {
+      --bg: #0b0f0d;
+      --bg-2: #0f1513;
+      --line: #1d2622;
+      --ink: #d7e3dc;
+      --ink-dim: #7d8a83;
+      --green: #3ddc97;
+      --green-glow: #3ddc9755;
+      --cyan: #5eead4;
+      --yellow: #facc15;
+      --red: #ef6e6e;
+      --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      /* farmer/cartoon stack — chunky display fonts first, then readable fallbacks */
+      --display: "Cooper Black", "Marker Felt Wide", "Chalkboard SE",
+                 "Comic Sans MS", "Trebuchet MS", system-ui, sans-serif;
+      /* hard offset shadow, no blur — comic "stacked" feel */
+      --chunk: 4px 4px 0 #0a0a0a;
+      --chunk-sm: 3px 3px 0 #0a0a0a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { background: var(--bg); color: var(--ink); font-family: var(--sans); }
+    body {
+      min-height: 100vh;
+      overflow-x: hidden;
+      /* dirt-paper texture: subtle SVG noise + warm radial wash */
+      background:
+        url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' seed='4'/><feColorMatrix values='0 0 0 0 0.95  0 0 0 0 0.85  0 0 0 0 0.65  0 0 0 0.05 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>"),
+        radial-gradient(700px 500px at 75% -5%, #1c2a23 0%, transparent 60%),
+        radial-gradient(500px 400px at 15% 100%, #182019 0%, transparent 60%),
+        var(--bg);
+      background-blend-mode: overlay, normal, normal, normal;
+    }
+    /* much lighter scanlines — open up the "hacker terminal" feel */
+    .scanlines::before {
+      content: "";
+      position: fixed; inset: 0; pointer-events: none; z-index: 1;
+      background: repeating-linear-gradient(0deg, transparent 0 2px, rgba(0,0,0,.10) 2px 3px);
+      mix-blend-mode: multiply;
+      opacity: .18;
+    }
+
+    /* ── Header strip ── */
+    header {
+      position: relative; z-index: 5;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 18px 28px;
+      border-bottom: 3px solid var(--line);
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--ink-dim);
+    }
+    header .brand { display: flex; align-items: center; gap: 10px; color: var(--green); }
+    header .brand .dot {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: var(--green); box-shadow: 0 0 0 2px #0a0a0a;
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    header nav { display: flex; gap: 20px; }
+    header nav a {
+      color: var(--ink-dim); text-decoration: none;
+      border-bottom: 2px dashed transparent;
+      transition: border-color .15s, color .15s;
+    }
+    header nav a:hover { color: var(--green); border-bottom-color: var(--green); }
+
+    /* ── Hero: terminal is the hero ── */
+    main { position: relative; z-index: 5; padding: 48px 28px 80px; }
+    .hero {
+      max-width: 980px; margin: 0 auto;
+      display: grid; gap: 36px;
+    }
+    .eyebrow {
+      font-family: var(--mono); font-size: 12px; letter-spacing: .12em;
+      color: var(--cyan); text-transform: uppercase;
+      display: inline-block;
+      transform: rotate(-1.2deg);
+      transform-origin: left center;
+    }
+    h1 {
+      font-family: var(--display);
+      font-weight: 900;
+      font-size: clamp(36px, 6.2vw, 68px);
+      line-height: 1.02; letter-spacing: -.015em;
+      margin-top: 16px;
+      color: var(--ink);
+      text-shadow: 3px 3px 0 #0a0a0a;
+    }
+    h1 .accent {
+      color: var(--yellow);
+      display: inline-block;
+      transform: rotate(-1.5deg);
+      text-shadow: 3px 3px 0 #0a0a0a;
+    }
+    h1 .cursor {
+      display: inline-block; width: .55ch; height: .85em;
+      background: var(--yellow); vertical-align: -.08em;
+      margin-left: .12ch;
+      animation: blink 1s steps(1) infinite;
+    }
+    .lead {
+      margin-top: 20px; max-width: 56ch; color: var(--ink-dim);
+      font-size: 16px; line-height: 1.65;
+      border-left: 3px solid var(--yellow);
+      padding-left: 14px;
+    }
+
+    /* ── Terminal block — stays terminal, just chunkier ── */
+    .term {
+      position: relative;
+      background: linear-gradient(180deg, #0c1311 0%, #0a100e 100%);
+      border: 3px solid var(--line);
+      border-radius: 18px;
+      box-shadow: var(--chunk);
+      overflow: hidden;
+    }
+    .term-bar {
+      display: flex; align-items: center; gap: 8px;
+      padding: 12px 16px; border-bottom: 3px solid var(--line);
+      background: #0d1411;
+      font-family: var(--mono); font-size: 12px; color: var(--ink-dim);
+    }
+    .term-bar .lights { display: flex; gap: 7px; }
+    .term-bar .lights span {
+      width: 13px; height: 13px; border-radius: 50%;
+      background: #2a3330; display: inline-block;
+      box-shadow: 0 0 0 2px #0a0a0a;
+    }
+    .term-bar .lights span:nth-child(1) { background: #ef6e6e; }
+    .term-bar .lights span:nth-child(2) { background: #facc15; }
+    .term-bar .lights span:nth-child(3) { background: #3ddc97; }
+    .term-bar .title { margin-left: 10px; }
+    .term-bar .score {
+      margin-left: auto; color: var(--green);
+      font-family: var(--display); font-weight: 900;
+      transition: color .4s ease;
+    }
+    .term-bar .score .glyph { display: inline-block; margin-right: 4px; }
+    .term-bar .score.up   { color: #6ef7a8; }
+    .term-bar .score.down { color: #ff8a8a; }
+    .term-bar .score.flat { color: var(--yellow); }
+
+    .term-body {
+      font-family: var(--mono);
+      font-size: 13.5px; line-height: 1.7;
+      padding: 18px 18px 22px;
+      min-height: 280px;
+      color: var(--ink);
+    }
+    .term-body .prompt-line {
+      display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
+    }
+    .term-body .user  { color: var(--cyan); }
+    .term-body .at    { color: var(--ink-dim); }
+    .term-body .host  { color: var(--green); }
+    .term-body .path  { color: var(--ink); }
+    .term-body .cmd   { color: #fff; }
+
+    .term-body .log { margin-top: 10px; }
+    .term-body .log .row { opacity: 0; transform: translateY(4px); transition: opacity .25s, transform .25s; }
+    .term-body .log .row.show { opacity: 1; transform: none; }
+    .term-body .log .t { color: var(--ink-dim); margin-right: 8px; }
+    .term-body .log .ok   { color: var(--green); }
+    .term-body .log .hit  { color: var(--yellow); }
+    .term-body .log .dim  { color: var(--ink-dim); }
+    .term-body .log .sum  { color: var(--cyan); }
+    .term-body .log .score-bump { color: var(--green); font-weight: 700; }
+
+    .term-foot {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 14px; border-top: 3px solid var(--line);
+      background: #0a100e; font-family: var(--mono); font-size: 12px;
+    }
+    .term-foot input {
+      flex: 1; background: transparent; border: 0; outline: none;
+      color: var(--ink); font: inherit; padding: 6px 0;
+    }
+    .term-foot input::placeholder { color: var(--ink-dim); }
+    .term-foot .hint { color: var(--ink-dim); }
+    .term-foot .hint kbd {
+      padding: 2px 6px; border: 2px solid var(--line); border-radius: 4px;
+      color: var(--ink); background: #0f1614;
+      box-shadow: 2px 2px 0 #0a0a0a;
+    }
+
+    /* ── Action row (CTA) ── */
+    .cta-row {
+      display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+    }
+    .copy-btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 14px 20px; border-radius: 14px;
+      background: var(--yellow); color: #2a1f00;
+      font-family: var(--display); font-weight: 900; font-size: 15px;
+      letter-spacing: .02em;
+      border: 3px solid var(--line);
+      cursor: pointer;
+      box-shadow: var(--chunk);
+      transform: rotate(-1deg);
+      transition: transform .15s ease, box-shadow .15s ease;
+    }
+    .copy-btn:hover {
+      transform: rotate(0deg) translate(-2px, -2px);
+      box-shadow: 6px 6px 0 #0a0a0a;
+    }
+    .copy-btn:active {
+      transform: rotate(0deg) translate(2px, 2px);
+      box-shadow: 2px 2px 0 #0a0a0a;
+    }
+    .copy-btn.copied { background: var(--green); color: #06231a; }
+    .cmd-pill {
+      font-family: var(--mono); font-size: 14px;
+      background: #0d1614; border: 3px solid var(--line);
+      padding: 12px 16px; border-radius: 14px;
+      color: var(--ink);
+      box-shadow: var(--chunk-sm);
+      transform: rotate(0.5deg);
+    }
+    .cmd-pill .accent { color: var(--yellow); }
+
+    /* ── Score meter ── */
+    .meter {
+      display: grid; grid-template-columns: 1fr auto;
+      gap: 12px; align-items: center;
+      padding: 14px 18px;
+      background: #0d1411; border: 3px solid var(--line);
+      border-radius: 16px;
+      font-family: var(--mono); font-size: 13px;
+      box-shadow: var(--chunk-sm);
+    }
+    .meter .bar {
+      position: relative; height: 12px; border-radius: 6px;
+      background: #15201c; overflow: hidden;
+      border: 2px solid #0a0a0a;
+    }
+    .meter .bar i {
+      position: absolute; left: 0; top: 0; bottom: 0;
+      width: 0%; background: linear-gradient(90deg, var(--green), var(--yellow));
+      transition: width .4s cubic-bezier(.2,.7,.2,1);
+    }
+    .meter .label { color: var(--ink-dim); }
+    .meter .value {
+      color: var(--yellow); font-weight: 900;
+      font-family: var(--display); font-size: 18px;
+      transition: color .4s ease;
+    }
+    .meter .value.up   { color: #6ef7a8; }
+    .meter .value.down { color: #ff8a8a; }
+    .meter .value.flat { color: var(--yellow); }
+    .meter .value .glyph { display: inline-block; margin-right: 3px; }
+
+    /* ── Asset-coded bg gradients (toggled via body.asset-* class) ── */
+    body {
+      transition: background-color 1.2s ease;
+    }
+    body.asset-btc  { background-color: #1a1108; }
+    body.asset-eth  { background-color: #0d0d22; }
+    body.asset-sol  { background-color: #04241a; }
+    body.asset-bnb  { background-color: #1c1502; }
+    body.asset-doge { background-color: #1c1808; }
+    /* asset wash overlay — top-right radial colored glow */
+    body::after {
+      content: "";
+      position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      opacity: 0; transition: opacity 1.2s ease;
+      background: radial-gradient(700px 500px at 80% 0%, var(--asset-wash, transparent) 0%, transparent 60%);
+    }
+    body.asset-btc  { --asset-wash: rgba(247,147,26,0.10); }
+    body.asset-eth  { --asset-wash: rgba(98,126,234,0.12); }
+    body.asset-sol  { --asset-wash: rgba(20,241,149,0.10); }
+    body.asset-bnb  { --asset-wash: rgba(243,186,47,0.10); }
+    body.asset-doge { --asset-wash: rgba(194,166,51,0.10); }
+    body[class*="asset-"]::after { opacity: 1; }
+
+    /* ── "How it works" strip — comic panels ── */
+    .how {
+      max-width: 980px; margin: 64px auto 0;
+      display: grid; gap: 18px;
+      grid-template-columns: repeat(3, 1fr);
+    }
+    .how .step {
+      padding: 20px;
+      background: #0c1311; border: 3px solid var(--line);
+      border-radius: 18px;
+      font-family: var(--mono);
+      box-shadow: var(--chunk-sm);
+      transition: transform .15s ease, box-shadow .15s ease;
+    }
+    .how .step:nth-child(1) { transform: rotate(-1deg); }
+    .how .step:nth-child(2) { transform: rotate(0.4deg); }
+    .how .step:nth-child(3) { transform: rotate(-0.6deg); }
+    .how .step:hover {
+      transform: rotate(0deg) translate(-2px, -2px);
+      box-shadow: 5px 5px 0 #0a0a0a;
+    }
+    .how .step .n {
+      display: inline-block; color: var(--yellow);
+      font-family: var(--display); font-weight: 900;
+      font-size: 13px; letter-spacing: .12em;
+      transform: rotate(-2deg);
+    }
+    .how .step h3 {
+      margin-top: 8px; font-size: 18px; color: var(--ink);
+      font-family: var(--display); font-weight: 900;
+      letter-spacing: -.01em;
+    }
+    .how .step p {
+      margin-top: 6px; color: var(--ink-dim); font-family: var(--sans);
+      font-size: 14px; line-height: 1.55;
+    }
+    .how .step .ico {
+      font-family: var(--mono); color: var(--green);
+      font-size: 24px; margin-bottom: 8px;
+      font-weight: 700;
+    }
+
+    /* ── Footer ── */
+    footer {
+      max-width: 980px; margin: 80px auto 0; padding: 24px 0;
+      border-top: 3px solid var(--line);
+      font-family: var(--mono); font-size: 12px; color: var(--ink-dim);
+      display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    footer a {
+      color: var(--yellow); text-decoration: none;
+      border-bottom: 2px dashed var(--yellow);
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%      { opacity: .55; transform: scale(.85); }
+    }
+    @keyframes blink {
+      50% { opacity: 0; }
+    }
+    @media (max-width: 760px) {
+      .how { grid-template-columns: 1fr; }
+      .how .step, .copy-btn, .cmd-pill, .eyebrow, h1 .accent { transform: none; }
+      header nav { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body class="scanlines">
+  <header>
+    <div class="brand"><span class="dot"></span><span>harvest ~ live</span></div>
+    <nav>
+      <a href="#how">how</a>
+      <a href="https://github.com" target="_blank" rel="noreferrer">github</a>
+      <a href="#install">install</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <span class="eyebrow">▲ agent scanner &nbsp;•&nbsp; v0.4.1</span>
+        <h1>earn points while your<br/><span class="accent" id="heroAccent">terminal harvests agents</span><span class="cursor"></span></h1>
+        <p class="lead">
+          paste one command. watch your box discover AI agent frameworks in real time.
+          every detection scores points. climb the leaderboard without lifting a finger.
+        </p>
+      </div>
+
+      <!-- Terminal — the product -->
+      <div class="term" aria-label="harvest terminal preview">
+        <div class="term-bar">
+          <div class="lights"><span></span><span></span><span></span></div>
+          <div class="title">~/ — harvest scan — 80×24</div>
+          <div class="score" id="score-tag">0 PTS</div>
+        </div>
+        <div class="term-body" id="term">
+          <div class="prompt-line">
+            <span class="user">you</span><span class="at">@</span><span class="host">phone</span>
+            <span class="path">~</span><span class="cmd">$</span>
+            <span class="cmd">harvest scan --loop</span>
+          </div>
+          <div class="log" id="log"></div>
+        </div>
+        <div class="term-foot">
+          <span class="hint"><kbd>↵</kbd> run</span>
+          <input id="cmdline" autocomplete="off" spellcheck="false"
+                 placeholder='type "harvest scan" and press enter to earn 10 pts' />
+          <span class="hint" id="streak">streak: 0</span>
+        </div>
+      </div>
+
+      <!-- CTA -->
+      <div class="cta-row" id="install">
+        <button class="copy-btn" id="copyBtn" aria-label="copy install command">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="9" width="11" height="11" rx="2"/>
+            <path d="M5 15V6a2 2 0 0 1 2-2h9"/>
+          </svg>
+          <span id="copyLabel">copy install</span>
+        </button>
+        <div class="cmd-pill">
+          <span class="accent">$</span> curl -fsSL <span id="installUrl">…/install-harvest.sh</span> | sh
+        </div>
+      </div>
+
+      <!-- Score meter -->
+      <div class="meter" aria-label="your harvest score">
+        <div>
+          <div class="bar"><i id="bar"></i></div>
+          <div class="label" style="margin-top:6px">your scan score</div>
+        </div>
+        <div class="value" id="scoreText">0 / 100</div>
+      </div>
+
+      <!-- How it works -->
+      <section class="how" id="how">
+        <div class="step">
+          <div class="ico">[1]</div>
+          <div class="n">PASTE</div>
+          <h3>one command</h3>
+          <p>curl, sh, done. no git clone, no python venv, no npm install.</p>
+        </div>
+        <div class="step">
+          <div class="ico">[2]</div>
+          <div class="n">HARVEST</div>
+          <h3>scans your box</h3>
+          <p>detects 19 agent frameworks — codex, claude, hermes, aider, and more.</p>
+        </div>
+        <div class="step">
+          <div class="ico">[3]</div>
+          <div class="n">EARN</div>
+          <h3>points stream in</h3>
+          <p>every hit, every streak, every loop tick — converted to score.</p>
+        </div>
+      </section>
+    </section>
+
+    <footer>
+      <div>harvest — MIT — made for hackers who love their shell</div>
+      <div><a href="#install">install</a> &nbsp; <a href="#how">how</a></div>
+    </footer>
+  </main>
+
+  <script>
+    // ── Terminal "earn" simulation ──
+    const log = document.getElementById('log');
+    const input = document.getElementById('cmdline');
+    const scoreTag = document.getElementById('score-tag');
+    const streakEl = document.getElementById('streak');
+    const bar = document.getElementById('bar');
+    const scoreText = document.getElementById('scoreText');
+    const copyBtn = document.getElementById('copyBtn');
+    const copyLabel = document.getElementById('copyLabel');
+
+    let score = 0, streak = 0, busy = false;
+
+    const FRAMEWORKS = [
+      'claude-code', 'codex-cli', 'hermes-agent', 'aider', 'cursor-cli',
+      'continue', 'cline', 'gpt-engineer', 'smol-developer', 'mentatbot',
+      'openhands', 'devin', 'replit-agent', 'windsurf', 'amazon-q',
+      'gemini-cli', 'mistral-cli', 'cody', 'tabby',
+    ];
+
+    function ts() {
+      const d = new Date();
+      const p = n => String(n).padStart(2,'0');
+      return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+    function escHTML(s) { return s.replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'})[c]); }
+    function addRow(html, delay = 0) {
+      return new Promise(res => {
+        setTimeout(() => {
+          const div = document.createElement('div');
+          div.className = 'row'; div.innerHTML = html;
+          log.appendChild(div);
+          requestAnimationFrame(() => div.classList.add('show'));
+          log.parentElement.scrollTop = log.parentElement.scrollHeight;
+          res();
+        }, delay);
+      });
+    }
+    function bumpScore(n) {
+      score = Math.min(100, score + n);
+      bar.style.width = score + '%';
+      // Note: score-tag + score-text are now driven by the live ticker
+      // (see applyTicker). We only update the meter bar here.
+    }
+    function pick(arr, n) {
+      const a = [...arr]; const out = [];
+      while (out.length < n && a.length) out.push(a.splice(Math.random()*a.length|0, 1)[0]);
+      return out;
+    }
+
+    async function runScan() {
+      if (busy) return; busy = true;
+      input.value = '';
+      input.disabled = true;
+      streak += 1; streakEl.textContent = `streak: ${streak}`;
+
+      await addRow(`<span class="t">[${ts()}]</span> <span class="dim">$ harvest scan --loop</span>`);
+      await addRow(`<span class="t">[${ts()}]</span> <span class="dim">booting detector...</span> <span class="score-bump">+1</span>`, 220); bumpScore(1);
+
+      const hits = pick(FRAMEWORKS, 2 + (Math.random()*5|0));
+      for (const f of hits) {
+        const took = (40 + Math.random()*140|0);
+        await addRow(`<span class="t">[${ts()}]</span> <span class="hit">[hit]</span> <span>${escHTML(f)}</span> <span class="dim">(${took}ms)</span> <span class="score-bump">+5</span>`, 260);
+        bumpScore(5);
+        await addRow(`<span class="t">[${ts()}]</span> <span class="ok">[ok]</span> <span>${escHTML(f)}</span> verified <span class="score-bump">+2</span>`, 160);
+        bumpScore(2);
+      }
+
+      const bonus = streak * 2;
+      await addRow(`<span class="t">[${ts()}]</span> <span class="sum">scan complete</span> · streak ×${streak} bonus <span class="score-bump">+${bonus}</span>`, 220);
+      bumpScore(bonus);
+
+      await addRow(`<span class="t">[${ts()}]</span> <span class="dim">next pass in 5s — press</span> <span>↵</span> <span class="dim">for +1 streak</span>`, 200);
+
+      input.disabled = false; input.focus(); busy = false;
+    }
+
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const v = input.value.trim().toLowerCase();
+        if (v.startsWith('harvest')) runScan();
+        else if (v) addRow(`<span class="t">[${ts()}]</span> <span class="dim">unknown:</span> ${escHTML(input.value)}`);
+      }
+    });
+    document.addEventListener('click', e => {
+      if (!busy && (e.target === termBody || e.target.closest('.term-body'))) input.focus();
+    });
+
+    // ── Copy install command ──
+    // Use absolute URL (window.location.origin + path) so the pasted command
+    // works from a terminal — relative paths only resolve on the same host
+    // the browser is on, not from a fresh shell on the user's machine.
+    const installUrl = `${window.location.origin}/install-harvest.sh`;
+    document.getElementById('installUrl').textContent = installUrl;
+    const cmd = `curl -fsSL ${installUrl} | sh`;
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(cmd);
+      } catch (_) {
+        const t = document.createElement('textarea');
+        t.value = cmd; document.body.appendChild(t); t.select();
+        document.execCommand('copy'); t.remove();
+      }
+      copyBtn.classList.add('copied');
+      copyLabel.textContent = 'copied ✓';
+      setTimeout(() => {
+        copyBtn.classList.remove('copied');
+        copyLabel.textContent = 'copy install';
+      }, 1600);
+      bumpScore(3); // reward for sharing
+    });
+
+    // ── Idle demo: auto-run on load so the page feels alive ──
+    const termBody = document.getElementById('term');
+    setTimeout(runScan, 600);
+
+    // ── Live crypto ticker — rotates BTC/ETH/SOL/BNB/DOGE ──
+    // Uses CoinGecko's free API (no key, CORS-friendly). IMPORTANT:
+    //   - ONE batched request per tick (5 assets in 1 call) — well under
+    //     the 10-30 req/min free tier limit, even with 12s ticks
+    //   - on any error (429, network, shape), FREEZE the last known good
+    //     price for that asset instead of random-walking — fake prices
+    //     drift and look broken
+    //   - headline rotates in sync so the page reads as a "live" asset view
+    const TICKERS = [
+      { id: 'bitcoin',     symbol: 'BTC',  asset: 'btc',
+        heroText: 'terminal mines bitcoin',
+        price: null },
+      { id: 'ethereum',    symbol: 'ETH',  asset: 'eth',
+        heroText: 'terminal runs ethereum validators',
+        price: null },
+      { id: 'solana',      symbol: 'SOL',  asset: 'sol',
+        heroText: 'terminal farms solana slots',
+        price: null },
+      { id: 'binancecoin', symbol: 'BNB',  asset: 'bnb',
+        heroText: 'terminal cooks BNB chains',
+        price: null },
+      { id: 'dogecoin',    symbol: 'DOGE', asset: 'doge',
+        heroText: 'terminal walks the doge',
+        price: null },
+    ];
+    const TICKER_INTERVAL_MS = 12000;  // 5/min — safe headroom
+    let tickerIdx = 0;
+    let lastBatchSuccess = 0;           // ms timestamp of last good batch
+    let lastFetchFailed = false;
+    let prevPrices = {};               // symbol -> last good price (frozen on error)
+
+    const heroEl = document.getElementById('heroAccent');
+
+    function fmtPrice(n) {
+      if (n == null) return '—';
+      if (n >= 1000) return n.toLocaleString('en-US', { maximumFractionDigits: 0 });
+      if (n >= 1)    return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+      if (n >= 0.01) return n.toLocaleString('en-US', { maximumFractionDigits: 4 });
+      return n.toLocaleString('en-US', { maximumFractionDigits: 6 });
+    }
+    function pctChange(prev, cur) {
+      if (prev == null || cur == null || prev === 0) return 0;
+      return ((cur - prev) / prev) * 100;
+    }
+    function direction(prev, cur) {
+      if (prev == null || cur == null) return 'flat';
+      const c = pctChange(prev, cur);
+      if (c > 0.05)  return 'up';
+      if (c < -0.05) return 'down';
+      return 'flat';
+    }
+    function glyphFor(dir) {
+      return dir === 'up' ? '▲' : dir === 'down' ? '▼' : '◆';
+    }
+
+    async function fetchAllPrices() {
+      const ids = TICKERS.map(t => t.id).join(',');
+      const url = `https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd`;
+      const ctrl = new AbortController();
+      const to = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const r = await fetch(url, { signal: ctrl.signal });
+        clearTimeout(to);
+        if (!r.ok) throw new Error('http ' + r.status);
+        const d = await r.json();
+        // validate every ticker present and numeric
+        for (const t of TICKERS) {
+          if (!d[t.id] || typeof d[t.id].usd !== 'number') throw new Error('shape');
+        }
+        lastFetchFailed = false;
+        lastBatchSuccess = Date.now();
+        return d;
+      } catch (e) {
+        lastFetchFailed = true;
+        clearTimeout(to);
+        return null;
+      }
+    }
+
+    function applyTick() {
+      const t = TICKERS[tickerIdx % TICKERS.length];
+      const price = t.price;  // already stored by fetchAllPrices
+      const prev  = prevPrices[t.symbol];
+      const dir   = direction(prev, price);
+      const pct   = pctChange(prev, price);
+      const g     = glyphFor(dir);
+
+      // hero rotates per asset — keeps the "live asset" reading consistent
+      if (heroEl) heroEl.textContent = t.heroText;
+
+      // score tag (term-bar)
+      const stale = lastFetchFailed ? ' ·' : '';
+      scoreTag.innerHTML =
+        `<span class="glyph">${g}</span>${t.symbol} $${fmtPrice(price)}${stale}`;
+
+      // meter value
+      scoreText.innerHTML =
+        `<span class="glyph">${g}</span>${t.symbol} $${fmtPrice(price)} · ${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+
+      // recolor
+      scoreTag.classList.remove('up', 'down', 'flat');
+      scoreText.classList.remove('up', 'down', 'flat');
+      scoreTag.classList.add(dir);
+      scoreText.classList.add(dir);
+
+      // retheme bg by asset (matches current ticker, independent of fetch state)
+      document.body.classList.remove('asset-btc', 'asset-eth', 'asset-sol', 'asset-bnb', 'asset-doge');
+      document.body.classList.add('asset-' + t.asset);
+
+      // freeze last-known price so direction works for this ticker next pass
+      prevPrices[t.symbol] = price;
+
+      tickerIdx += 1;
+    }
+
+    async function tick() {
+      // Single batched fetch every interval. Rotates through TICKERS one
+      // at a time on the display, but each tick re-fetches ALL prices so
+      // every ticker has fresh data when its turn comes up.
+      const data = await fetchAllPrices();
+      if (data) {
+        for (const t of TICKERS) {
+          if (data[t.id] && typeof data[t.id].usd === 'number') {
+            t.price = data[t.id].usd;
+          }
+        }
+      }
+      applyTick();
+    }
+
+    // First tick immediately, then every TICKER_INTERVAL_MS
+    tick();
+    setInterval(tick, TICKER_INTERVAL_MS);
+  </script>
+</body>
+</html>

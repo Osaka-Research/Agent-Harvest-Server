@@ -1,0 +1,30 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+
+# state / runtime
+runs/
+*.db
+*.db-*
+
+# env / secrets
+.env
+.env.*
+*.key
+*.pem
+
+# editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
+
+# don't commit the bearer token file (one-time use during staging)
+.token
+
+# harvest clone (built into image, not committed)
+/app/

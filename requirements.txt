@@ -1,0 +1,12 @@
+# Versions chosen for broad compatibility (binary wheels only).
+# Render's docker builder can compile from source if needed, but pinning
+# to versions with linux+arm64 wheels avoids 5+ minute rust builds.
+
+fastapi>=0.99,<0.101
+pydantic>=1.10,<3
+starlette>=0.27,<0.39
+typing-extensions>=4.6
+
+# uvicorn — not imported at app module load, but required by the runtime
+# CMD in the Dockerfile. Pinned to a version with binary wheels for arm64.
+uvicorn[standard]>=0.23,<0.32
