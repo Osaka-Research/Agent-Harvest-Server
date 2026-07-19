@@ -6,6 +6,32 @@ against it, returns the result.
 
 Hosted on [render](https://render.com) via the included `render.yaml` blueprint.
 
+## Deploy to render
+
+Click the button below. Render reads `render.yaml` from this repo and creates
+the `harvest-agent` web service pre-configured (docker runtime, persistent disk,
+health check at `/v1/health`). You only need to set two env vars after deploy:
+
+- `HARVEST_API_TOKEN` — bearer token clients send in `Authorization: Bearer ***`
+- `OPENAI_API_KEY` (or any provider key) — passed through to the harvest subprocess
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Osaka-Research/Agent-Harvest-Server)
+
+After clicking, render will:
+
+1. fork/clone this repo to your github account (if you don't already have it)
+2. create the `harvest-agent` web service
+3. kick off the first docker build (~15 min — clones harvest + builds venv)
+4. attach a persistent disk at `/var/data` for sqlite state
+
+Once the service is up (green status in render dashboard), set the two env
+vars above under Environment, then test:
+
+```bash
+curl https://harvest-agent.onrender.com/v1/health
+# {"ok":true,"harvest_dir":"/app/harvest",...}
+```
+
 ## API
 
 All `/v1/*` endpoints require `Authorization: Bearer <HARVEST_API_TOKEN>`.
@@ -78,42 +104,6 @@ List recent runs, optionally filtered by session.
 ### `GET /`
 
 Static landing page (the cartoony farmer page). No auth.
-
-## Deploy to render
-
-1. **create the github repo** (one-time):
-   - go to https://github.com/Osaka-Research → New repository → name `Agent-Harvest-Server` → public → create
-   - push this code (instructions below)
-
-2. **deploy**:
-   - go to https://dashboard.render.com → New → Blueprint
-   - connect your github org (`Osaka-Research`)
-   - select `Agent-Harvest-Server`
-   - render reads `render.yaml` and creates a `harvest-agent` web service
-   - **plan**: starter ($7/mo, 1GB RAM) — free tier OOMs because harvest is heavy
-
-3. **set environment variables** in the render dashboard → harvest-agent → Environment:
-   ```
-   HARVEST_API_TOKEN       = <your bearer token — see below>
-   OPENAI_API_KEY          = <optional — pass-through to harvest>
-   ANTHROPIC_API_KEY       = <optional>
-   HARVEST_RUN_TIMEOUT_S   = 60
-   HARVEST_MAX_PROMPT_BYTES = 8192
-   ```
-   Only `HARVEST_API_TOKEN` is required. The model keys are passed through to the
-   harvest subprocess as env vars. Never commit API keys to this repo.
-
-4. **wait for first build** (~15 min). The Dockerfile clones harvest + builds its
-   venv inside the image. Watch the build log in the render dashboard.
-
-5. **test**:
-   ```bash
-   curl https://harvest-agent.onrender.com/v1/health
-   curl -X POST https://harvest-agent.onrender.com/v1/prompt \
-     -H "Authorization: Bearer $HARVEST_API_TOKEN" \
-     -H "Content-Type: application/json" \
-     -d '{"prompt": "what files are in /tmp?"}'
-   ```
 
 ## Bearer token
 
