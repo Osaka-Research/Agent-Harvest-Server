@@ -1,44 +1,93 @@
-# harvest agent executor
+# Agent-Harvest-Server
 
-A small FastAPI service that wraps the [harvest](https://github.com/NousResearch/hermes-agent)
-CLI as a remote-execution endpoint. POST a prompt, the server runs `python -m harvest run`
-against it, returns the result.
+**Lightweight FastAPI server that exposes the [Hermes Agent (`harvest`)](https://github.com/NousResearch/hermes-agent) CLI over authenticated HTTP with zero external queue dependencies.**
 
-Hosted on [render](https://render.com) via the included `render.yaml` blueprint.
+[![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.99%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](./Dockerfile)
+[![License: MIT](https://img.shields.io/github/license/Osaka-Research/Agent-Harvest-Server)](./LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/Osaka-Research/Agent-Harvest-Server?style=social)](https://github.com/Osaka-Research/Agent-Harvest-Server)
 
-## Deploy to render
+[Quick Start](#quick-start) · [Deploy to Render](#deploy-to-render) · [How It Works](#how-it-works) · [Features](#features) · [API Reference](#api-reference) · [Configuration](#configuration)
 
-Click the button below. Render reads `render.yaml` from this repo and creates
-the `harvest-agent` web service pre-configured (docker runtime, persistent disk,
-health check at `/v1/health`). You only need to set two env vars after deploy:
-
-- `HARVEST_API_TOKEN` — bearer token clients send in `Authorization: Bearer ***`
-- `OPENAI_API_KEY` (or any provider key) — passed through to the harvest subprocess
-
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Osaka-Research/Agent-Harvest-Server)
-
-After clicking, render will:
-
-1. fork/clone this repo to your github account (if you don't already have it)
-2. create the `harvest-agent` web service
-3. kick off the first docker build (~15 min — clones harvest + builds venv)
-4. attach a persistent disk at `/var/data` for sqlite state
-
-Once the service is up (green status in render dashboard), set the two env
-vars above under Environment, then test:
-
-```bash
-curl https://harvest-agent.onrender.com/v1/health
-# {"ok":true,"harvest_dir":"/app/harvest",...}
+```mermaid
+flowchart LR
+    C[HTTP Client] -->|Bearer Token + Prompt| F[FastAPI app.py :8000]
+    F -->|Log run state| DB[(SQLite WAL\nagent.db)]
+    F -->|Write prompt.txt & spawn| H[python -m harvest run\nper-run session-dir]
+    H -->|Env passthrough| P[LLM Provider APIs]
+    H -->|stdout / stderr / JSON| F
+    F -->|run_id + status + output| C
 ```
 
-## API
+---
 
-All `/v1/*` endpoints require `Authorization: Bearer <HARVEST_API_TOKEN>`.
+## Why Agent-Harvest-Server
 
-### `GET /v1/health`
+Running `harvest` from a local shell works for interactive sessions, but calling it from CI pipelines, webhooks, or remote apps usually forces you to set up SSH tunnels or a full broker-and-worker stack. **Agent-Harvest-Server** wraps the CLI in a single-file FastAPI service (`app.py`) backed by SQLite WAL and per-run session directories, ready to run in Docker or deploy via `render.yaml`.
 
-No auth. Liveness check + harvest metadata. Used by render's health probe.
+| Capability | Agent-Harvest-Server | Local CLI Only | Custom Broker + Worker Stack |
+| :--- | :--- | :--- | :--- |
+| **Remote HTTP API** | `/v1/prompt`, `/v1/run/{id}`, `/v1/runs` | Local terminal only | Requires custom API service |
+| **Authentication** | Bearer token (`HARVEST_API_TOKEN`) | OS / shell access | Requires custom auth layer |
+| **Run Persistence** | SQLite WAL (`agent.db`) + per-run dirs | Manual log files | External DB + message broker |
+| **Infrastructure** | Single container (`app.py` + SQLite) | Developer machine | API + Redis/RabbitMQ + workers |
+| **Deployment** | One-click `render.yaml` or `docker run` | Manual local install | Multi-service orchestration |
+
+---
+
+## Features
+
+- **Bearer-Authenticated Endpoints**: Protects `/v1/prompt`, `/v1/run/{run_id}`, and `/v1/runs` with `Authorization: Bearer <HARVEST_API_TOKEN>` while keeping `/v1/health` and `/` open for uptime probes.
+- **Isolated Per-Run Workspaces**: Creates `/var/data/harvest/runs/<run_id>/prompt.txt` for every request and runs `python -m harvest run --prompt-file ... --session-dir ... --session-id ...` with `HARVEST_RUN_ID` injected into the environment.
+- **Zero-Broker SQLite WAL State**: Tracks `run_id`, `session_id`, `prompt`, `status`, `stdout`, `stderr`, structured `output`, `duration_ms`, timestamps, and `exit_code` in `$HARVEST_STATE_DIR/agent.db`.
+- **Bounded Prompts & Tail Capture**: Enforces `HARVEST_MAX_PROMPT_BYTES` (default `8192` bytes, returning HTTP `413` if exceeded), enforces `HARVEST_RUN_TIMEOUT_S` (default `60`s), extracts any trailing JSON object line into `output`, and tails `stdout`/`stderr` to the last `4096` characters.
+- **Credential Passthrough**: Forwards provider keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and any other container env vars) directly to the `harvest` subprocess without baking secrets into the image.
+- **Two-Stage Docker & Render Blueprint**: Installs `NousResearch/hermes-agent` into `/app/harvest/.venv` using `uv` on `python:3.13-slim`, configures a Docker `HEALTHCHECK` on port `8000`, and ships `render.yaml` with a 1 GB persistent disk at `/var/data`.
+
+---
+
+## Quick Start
+
+Run the service locally in Docker in three steps:
+
+### 1. Clone and build the image
+
+```bash
+git clone https://github.com/Osaka-Research/Agent-Harvest-Server.git
+cd Agent-Harvest-Server
+docker build -t harvest-agent .
+```
+
+> Note: The first build clones `NousResearch/hermes-agent` and installs its dependencies into `/app/harvest/.venv` (expect a ~1.5 GB final image).
+
+### 2. Start the server
+
+Generate a bearer token and mount a local directory for SQLite persistence:
+
+```bash
+export HARVEST_API_TOKEN=$(openssl rand -hex 32)
+docker run --rm -p 8000:8000 \
+  -e HARVEST_API_TOKEN="$HARVEST_API_TOKEN" \
+  -e OPENAI_API_KEY="$OPENAI_API_KEY" \
+  -v "$(pwd)/state:/var/data" \
+  harvest-agent
+```
+
+### 3. Verify health and run a prompt
+
+```bash
+# Public health check
+curl http://127.0.0.1:8000/v1/health
+
+# Execute a prompt (authenticated)
+curl -X POST http://127.0.0.1:8000/v1/prompt \
+  -H "Authorization: Bearer $HARVEST_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "list files in /tmp and summarize", "session_id": "demo-1"}'
+```
+
+Expected health response:
 
 ```json
 {
@@ -51,16 +100,66 @@ No auth. Liveness check + harvest metadata. Used by render's health probe.
 }
 ```
 
+---
+
+## Deploy to Render
+
+This repository includes a [`render.yaml`](./render.yaml) blueprint configured for Docker runtime, `/v1/health` probing, and a 1 GB persistent disk mounted at `/var/data` (using the Render Starter plan, 1 GB RAM, since the free tier can OOM during `harvest` execution).
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Osaka-Research/Agent-Harvest-Server)
+
+After Render creates the `harvest-agent` service:
+
+1. Set `HARVEST_API_TOKEN` in the Render dashboard environment variables (e.g. from `openssl rand -hex 32`).
+2. Add your model provider credentials (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.).
+3. Verify the live service at `GET https://<your-service>.onrender.com/v1/health`.
+
+---
+
+## How It Works
+
+1. `POST /v1/prompt` validates the bearer token and prompt byte length (`<= HARVEST_MAX_PROMPT_BYTES`), generates a hex `run_id` (and `session_id` if omitted), and inserts a `queued` row into SQLite.
+2. `execute_run()` creates `/var/data/harvest/runs/<run_id>/prompt.txt`, updates the row to `running`, and executes `/app/harvest/.venv/bin/python -m harvest run` synchronously via `subprocess.run` with `timeout=HARVEST_RUN_TIMEOUT_S`.
+3. When the subprocess exits (or times out), `app.py` scans `stdout` from the bottom for a valid JSON line (`output`) and updates SQLite with `status` (`done`, `error`, or `timeout`), `duration_ms`, `exit_code`, `stdout`, and `stderr`.
+4. `GET /v1/run/{run_id}` returns the run metadata, parsed `output`, and the last 4,096 characters of `stdout` and `stderr`.
+
+### Project Structure
+
+```text
+Agent-Harvest-Server/
+├── app.py             # FastAPI app, bearer auth, SQLite WAL state, and harvest runner
+├── Dockerfile         # Two-stage Python 3.13 build cloning NousResearch/hermes-agent
+├── render.yaml        # Render blueprint (Docker, starter plan, 1 GB /var/data disk)
+├── requirements.txt   # FastAPI, Pydantic, Starlette, and Uvicorn dependencies
+└── web/               # Static landing page (index.html + themes/) served at GET /
+```
+
+---
+
+## API Reference
+
+All `/v1/*` routes except `/v1/health` require `Authorization: Bearer <HARVEST_API_TOKEN>`.
+
+| Method & Path | Auth | Description |
+| :--- | :--- | :--- |
+| `GET /` | None | Serves `web/index.html` if present, or JSON service metadata |
+| `GET /v1/health` | None | Liveness check returning `harvest_dir`, `harvest_python_exists`, `db_path`, and `version` |
+| `POST /v1/prompt` | Bearer | Enqueues and runs a prompt synchronously; returns `run_id`, `session_id`, and final `status` |
+| `GET /v1/run/{run_id}` | Bearer | Returns `status`, `duration_ms`, `exit_code`, `stdout_tail`, `stderr_tail`, and `output` |
+| `GET /v1/runs` | Bearer | Lists recent runs (`?session_id=...&limit=20`, `limit` clamped to `1..100`) |
+
 ### `POST /v1/prompt`
 
-Enqueue + execute a prompt synchronously. Returns when the run is done.
+Request body:
 
-```bash
-curl -X POST https://<your-service>.onrender.com/v1/prompt \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"prompt": "list files in /tmp and summarize", "session_id": "abc123"}'
+```json
+{
+  "prompt": "list files in /tmp and summarize",
+  "session_id": "abc123"
+}
 ```
+
+Response:
 
 ```json
 {
@@ -70,19 +169,13 @@ curl -X POST https://<your-service>.onrender.com/v1/prompt \
 }
 ```
 
-Request fields:
-- `prompt` (required, ≤ 8 KB)
-- `session_id` (optional — generated if omitted)
-
-Status values: `queued`, `running`, `done`, `error`, `timeout`.
+Possible `status` values: `queued`, `running`, `done`, `error`, `timeout`.
 
 ### `GET /v1/run/{run_id}`
 
-Poll a run's status and output.
-
 ```bash
 curl https://<your-service>.onrender.com/v1/run/9f8a7b6c5d4e... \
-  -H "Authorization: Bearer $TOKEN"
+  -H "Authorization: Bearer $HARVEST_API_TOKEN"
 ```
 
 ```json
@@ -93,65 +186,34 @@ curl https://<your-service>.onrender.com/v1/run/9f8a7b6c5d4e... \
   "exit_code": 0,
   "stdout_tail": "...",
   "stderr_tail": null,
-  "output": "{...json from harvest if it emitted structured output...}"
+  "output": "{\"result\": \"...\"}"
 }
 ```
 
-### `GET /v1/runs?session_id=...&limit=20`
+---
 
-List recent runs, optionally filtered by session.
+## Configuration
 
-### `GET /`
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `HARVEST_API_TOKEN` | *(required)* | Bearer token clients must send in `Authorization: Bearer <token>` |
+| `HARVEST_STATE_DIR` | `/var/data/harvest` | Directory for SQLite (`agent.db`) and per-run directories (`runs/`) |
+| `HARVEST_DIR` | `/app/harvest` | Working directory containing the cloned `hermes-agent` codebase |
+| `HARVEST_PYTHON` | `/app/harvest/.venv/bin/python` | Python interpreter used to run `python -m harvest run` |
+| `HARVEST_RUN_TIMEOUT_S` | `60` | Per-run subprocess timeout in seconds |
+| `HARVEST_MAX_PROMPT_BYTES` | `8192` | Maximum request prompt size in bytes (returns HTTP `413` if exceeded) |
+| `PORT` | `8000` | Port bound by `uvicorn` when running `app.py` directly |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | *(optional)* | Provider credentials passed through to the `harvest` subprocess |
 
-Static landing page (the cartoony farmer page). No auth.
+### Operational Notes
 
-## Bearer token
+- **Synchronous execution**: `POST /v1/prompt` blocks until `execute_run()` completes (no SSE or WebSocket streaming).
+- **Persistent storage**: Mount a volume at `/var/data` (or set `HARVEST_STATE_DIR`) so `agent.db` and run artifacts survive container restarts.
 
-Generate one with `openssl rand -hex 32` (64 hex chars). Store it as
-`HARVEST_API_TOKEN` in render's dashboard env vars. Never commit it.
-
-## Local dev
-
-```bash
-docker build -t harvest-agent .
-docker run --rm -p 8000:8000 \
-  -e HARVEST_API_TOKEN=$(openssl rand -hex 32) \
-  -e OPENAI_API_KEY=$OPENAI_API_KEY \
-  -v $(pwd)/state:/var/data \
-  harvest-agent
-```
-
-Then:
-```bash
-curl localhost:8000/v1/health
-```
-
-## Architecture
-
-- **synchronous execution** — POST blocks until the run finishes. Render free
-  tier has 1 worker anyway, and sync keeps the API simple. Upgrade to a
-  queue (celery / rq) if you need parallelism.
-- **sqlite WAL** — `agent.db` in `/var/data/harvest/`. Backed by render's
-  persistent disk (1 GB included). Survives redeploys.
-- **per-run session dir** — each run gets `/var/data/harvest/runs/<run_id>/`
-  with the prompt + harvest's session files. Useful for debugging.
-- **no streaming** — stdout/stderr captured at end, tailed to last 4 KB in
-  API responses.
-
-## Costs
-
-- render starter plan: **$7/month** (1 GB RAM, persistent disk)
-- model API calls: depends on your usage
-- bandwith: render free tier covers ~100 GB/month; starter is unmetered
-
-## Caveats
-
-- harvest is heavy: ~700 MB source, 23 MB venv, imports lazy but cold start
-  takes 5-10s after the container is up
-- free tier sleeps after 15min idle: first request after sleep = ~30s
-- run timeout default 60s — bump `HARVEST_RUN_TIMEOUT_S` for long prompts
-- prompt body capped at 8 KB — bump `HARVEST_MAX_PROMPT_BYTES` if needed
+---
 
 ## License
 
-MIT. See LICENSE.
+MIT License — see [`LICENSE`](./LICENSE) for details.
+
+If this project saved you time, consider starring the repository so others can find it.
